@@ -48,8 +48,24 @@ sha256() {
     echo "$out"
 }
 
+# Drag-to-install DMG around the stapled app, itself signed, notarized and stapled.
+make_dmg() {
+    local dmg=$1
+    swiftc -O Scripts/DMGBackground/main.swift -o build/dmg/make-background
+    build/dmg/make-background build/dmg
+    tiffutil -cathidpicheck build/dmg/background.png build/dmg/background@2x.png -out build/dmg/background.tiff
+    # hdiutil appends .dmg to an output name without it, so the temporary name keeps it.
+    local tmp="${dmg%.dmg}.new.dmg"
+    Scripts/make-dmg.sh "$BUNDLE" build/dmg/background.tiff "$tmp"
+    mv -f "$tmp" "$dmg"
+    codesign --force --timestamp --sign "$SIGN" "$dmg"
+    xcrun notarytool submit "$dmg" --keychain-profile "$PROFILE" --wait
+    xcrun stapler staple "$dmg"
+    spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+}
+
 build() {
-    local v head zip notarize hash
+    local v head zip dmg notarize hash dmg_hash
     mkdir -p build
     # A manifest from an earlier run must not survive a failed one and be published.
     [[ ! -e $MANIFEST ]] || mv -f "$MANIFEST" "$MANIFEST.stale"
@@ -59,6 +75,8 @@ build() {
     resolve_tag "v$v"
     [[ -z $TAG_COMMIT ]] || die "v$v is already tagged; bump CFBundleShortVersionString"
     zip="build/$APP-$v.zip"
+    dmg="build/$APP-$v.dmg"
+    mkdir -p build/dmg
     # notarytool reads the format from the extension, so this one must end in .zip too.
     notarize="build/notarize/$APP-$v.zip"
     mkdir -p build/notarize
@@ -74,13 +92,16 @@ build() {
     spctl --assess --type execute --verbose "$BUNDLE"
     ditto -c -k --keepParent "$BUNDLE" "$zip.new"
     mv -f "$zip.new" "$zip"
+    make_dmg "$dmg"
 
     [[ $(git rev-parse HEAD) == "$head" ]] || die "HEAD moved during the build"
     require_clean
     hash=$(sha256 "$zip")
-    printf 'VERSION=%s\nCOMMIT=%s\nZIP=%s\nSHA256=%s\n' "$v" "$head" "$zip" "$hash" > "$MANIFEST.tmp"
+    dmg_hash=$(sha256 "$dmg")
+    printf 'VERSION=%s\nCOMMIT=%s\nZIP=%s\nSHA256=%s\nDMG=%s\nDMG_SHA256=%s\n' \
+        "$v" "$head" "$zip" "$hash" "$dmg" "$dmg_hash" > "$MANIFEST.tmp"
     mv -f "$MANIFEST.tmp" "$MANIFEST"
-    echo "ready: $zip ($head). Publish with: make publish"
+    echo "ready: $dmg and $zip ($head). Publish with: make publish"
 }
 
 publish() {
@@ -90,10 +111,13 @@ publish() {
     [[ $VERSION == "$(version)" ]] || die "Info.plist version changed since make release"
     [[ $(git rev-parse HEAD) == "$COMMIT" ]] || die "HEAD is not the released commit $COMMIT"
     require_clean
-    [[ $SHA256 =~ ^[0-9a-f]{64}$ && -f $ZIP ]] || die "manifest is incomplete; run make release again"
+    [[ ${SHA256:-} =~ ^[0-9a-f]{64}$ && ${DMG_SHA256:-} =~ ^[0-9a-f]{64}$ && -f $ZIP && -f ${DMG:-} ]] \
+        || die "manifest is incomplete; run make release again"
     local hash
     hash=$(sha256 "$ZIP")
     [[ $hash == "$SHA256" ]] || die "$ZIP differs from the one released"
+    hash=$(sha256 "$DMG")
+    [[ $hash == "$DMG_SHA256" ]] || die "$DMG differs from the one released"
     gh auth status >/dev/null 2>&1 || die "gh is not signed in (gh auth login)"
 
     local tag="v$VERSION"
@@ -105,9 +129,9 @@ publish() {
     fi
     git push origin "refs/tags/$tag"
     if gh release view "$tag" >/dev/null 2>&1; then
-        die "release $tag already exists on GitHub; upload with: gh release upload $tag $ZIP --clobber"
+        die "release $tag already exists on GitHub; upload with: gh release upload $tag $DMG $ZIP --clobber"
     fi
-    gh release create "$tag" "$ZIP" --verify-tag --title "$APP $VERSION" --generate-notes
+    gh release create "$tag" "$DMG" "$ZIP" --verify-tag --title "$APP $VERSION" --generate-notes
 }
 
 case ${1:-} in

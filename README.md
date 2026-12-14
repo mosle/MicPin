@@ -19,7 +19,7 @@ By default MicPin moves the default input back to the last other mic it saw in u
 
 ## Install
 
-Download `MicPin-<version>.zip` from [Releases](https://github.com/mosle/MicPin/releases), unzip it and move `MicPin.app` to Applications. Release builds are universal, signed with a Developer ID and notarized.
+Download `MicPin-<version>.dmg` from [Releases](https://github.com/mosle/MicPin/releases), open it and drag MicPin to Applications. A `.zip` of the same app is there too. Release builds are universal, signed with a Developer ID and notarized.
 
 To build from source:
 
@@ -34,12 +34,12 @@ Builds from source are ad-hoc signed. If macOS blocks the first launch of a copy
 
 ## Release
 
-Needs a Developer ID Application certificate in the keychain, notary credentials stored once with `xcrun notarytool store-credentials MicPin-notary`, and the GitHub CLI signed in (`gh auth login`) with push access to the repository.
+The DMG window is laid out by Finder, so the first release may ask to let the terminal control Finder. Needs a Developer ID Application certificate in the keychain, notary credentials stored once with `xcrun notarytool store-credentials MicPin-notary`, and the GitHub CLI signed in (`gh auth login`) with push access to the repository.
 
 ```sh
 # bump CFBundleShortVersionString in Resources/Info.plist and commit, then:
-make release                      # universal build, sign, notarize, staple -> build/MicPin-<version>.zip
-make publish                      # tag the released commit v<version>, push the tag, create the GitHub release with the zip
+make release                      # universal build, sign, notarize, staple -> build/MicPin-<version>.dmg and .zip
+make publish                      # tag the released commit v<version>, push the tag, create the GitHub release with both
 ```
 
 ## Use

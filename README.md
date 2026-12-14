@@ -19,6 +19,10 @@ By default MicPin moves the default input back to the last other mic it saw in u
 
 ## Install
 
+Download `MicPin-<version>.zip` from [Releases](https://github.com/mosle/MicPin/releases), unzip it and move `MicPin.app` to Applications. Release builds are universal, signed with a Developer ID and notarized.
+
+To build from source:
+
 ```sh
 make install                      # build and install to ~/Applications, then launch
 make install PREFIX=/Applications
@@ -26,7 +30,17 @@ make uninstall
 make dump                         # print devices, HFP status and mic users; changes nothing
 ```
 
-The app is ad-hoc signed. If Gatekeeper complains on first launch, right-click the app and choose Open.
+Builds from source are ad-hoc signed. If macOS blocks the first launch of a copy that came from elsewhere, open System Settings > Privacy & Security and choose Open Anyway.
+
+## Release
+
+Needs a Developer ID Application certificate in the keychain, notary credentials stored once with `xcrun notarytool store-credentials MicPin-notary`, and the GitHub CLI signed in (`gh auth login`) with push access to the repository.
+
+```sh
+# bump CFBundleShortVersionString in Resources/Info.plist and commit, then:
+make release                      # universal build, sign, notarize, staple -> build/MicPin-<version>.zip
+make publish                      # tag the released commit v<version>, push the tag, create the GitHub release with the zip
+```
 
 ## Use
 

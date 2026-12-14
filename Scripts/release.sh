@@ -64,7 +64,10 @@ build() {
     mkdir -p build/notarize
 
     make bundle SIGN="$SIGN" ARCHS="arm64 x86_64"
-    lipo "$BUNDLE/Contents/MacOS/$APP" -verify_arch arm64 x86_64 || die "binary is not universal"
+    # One arch per call: some lipo versions reject several after -verify_arch.
+    for arch in arm64 x86_64; do
+        lipo "$BUNDLE/Contents/MacOS/$APP" -verify_arch "$arch" || die "binary lacks $arch"
+    done
     ditto -c -k --keepParent "$BUNDLE" "$notarize"
     xcrun notarytool submit "$notarize" --keychain-profile "$PROFILE" --wait
     xcrun stapler staple "$BUNDLE"

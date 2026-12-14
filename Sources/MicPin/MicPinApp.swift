@@ -17,32 +17,48 @@ enum Entry {
 struct MicPinApp: App {
     @State private var monitor: AudioMonitor
     @State private var loginItem: LoginItem
+    @State private var bluetoothGuard: BluetoothGuard
 
     init() {
         let monitor = AudioMonitor()
         let loginItem = LoginItem()
+        let bluetoothGuard = BluetoothGuard()
+        monitor.guardMode = { [weak bluetoothGuard] in bluetoothGuard?.mode(for: $0) ?? .off }
+        monitor.allowDevice = { [weak bluetoothGuard] in bluetoothGuard?.allow($0, input: $1) ?? false }
+        bluetoothGuard.onModesChanged = { [weak monitor] in monitor?.reapply() }
+        bluetoothGuard.onDevicesChanged = { [weak monitor] in monitor?.reevaluate() }
+        // Paired devices first: the first audio pass matches some devices by their name.
+        bluetoothGuard.prepare()
         monitor.start()
+        bluetoothGuard.start()
         loginItem.applyDefaultOnFirstRun()
         _monitor = State(initialValue: monitor)
         _loginItem = State(initialValue: loginItem)
+        _bluetoothGuard = State(initialValue: bluetoothGuard)
     }
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(monitor: monitor, loginItem: loginItem)
+            MenuContent(monitor: monitor, loginItem: loginItem, bluetoothGuard: bluetoothGuard)
         } label: {
-            Image(nsImage: StatusBadge.image(badgeState))
+            Image(nsImage: StatusBadge.image(
+                badgeState, input: monitor.defaultInput?.isBluetooth == true,
+                alert: !bluetoothGuard.loops.isEmpty))
                 .accessibilityLabel(accessibilityLabel)
         }
         .menuBarExtraStyle(.menu)
     }
 
     private var accessibilityLabel: String {
-        switch badgeState {
+        let base = switch badgeState {
         case .stereo: "MicPin: stereo"
         case .mono: "MicPin: mono (HFP)"
         case .notBluetooth: "MicPin: not Bluetooth output"
         }
+        var label = base
+        if monitor.defaultInput?.isBluetooth == true { label += ", Bluetooth mic in use as input" }
+        if !bluetoothGuard.loops.isEmpty { label += ", a blocked device keeps reconnecting" }
+        return label
     }
 
     private var badgeState: StatusBadge.State {
@@ -54,9 +70,13 @@ struct MicPinApp: App {
 struct MenuContent: View {
     let monitor: AudioMonitor
     let loginItem: LoginItem
+    let bluetoothGuard: BluetoothGuard
 
     var body: some View {
         Text(statusLine)
+        ForEach(Array(bluetoothGuard.loops.values).sorted { $0.name < $1.name }) { loop in
+            Text("⚠︎ \(loop.name) keeps reconnecting (\(loop.count)×) — cutting every \(loop.intervalText)")
+        }
         if let out = monitor.defaultOutput {
             Text("Output: \(out.name)  \(out.formatDescription)")
         }
@@ -72,17 +92,53 @@ struct MenuContent: View {
 
         Divider()
 
-        devicePicker("Input", devices: monitor.inputDevices, current: monitor.defaultInput,
+        devicePicker("Input", symbol: "mic.fill", devices: monitor.inputDevices, current: monitor.defaultInput,
                      selection: monitor.defaultInputID, select: monitor.selectInput)
-        devicePicker("Output", devices: monitor.outputDevices, current: monitor.defaultOutput,
-                     selection: monitor.defaultOutputID, select: monitor.selectOutput)
+        devicePicker("Output", symbol: "speaker.wave.2.fill", devices: monitor.outputDevices,
+                     current: monitor.defaultOutput, selection: monitor.defaultOutputID, select: monitor.selectOutput)
 
         Divider()
 
-        Toggle("Pin Input to Built-in Mic", isOn: Binding(
-            get: { monitor.pinInput },
-            set: { monitor.pinInput = $0 }
-        ))
+        Menu {
+            Picker("Bluetooth Default", selection: Binding(
+                get: { bluetoothGuard.defaultMode },
+                set: { bluetoothGuard.setDefaultMode($0) }
+            )) {
+                ForEach(GuardMode.defaultChoices, id: \.self) { mode in
+                    modeLabel(mode.title, mode).tag(mode)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            modeLabel("Bluetooth Default: \(bluetoothGuard.defaultMode.shortTitle)", bluetoothGuard.defaultMode)
+        }
+        Menu("Keep Off This Mac") {
+            if bluetoothGuard.accessDenied {
+                Text("Bluetooth access is off for MicPin")
+                Button("Allow in Bluetooth Settings…") { bluetoothGuard.openSettings() }
+            } else if bluetoothGuard.devices.isEmpty {
+                Text("No paired Bluetooth audio devices")
+            }
+            ForEach(bluetoothGuard.devices) { dev in
+                Menu {
+                    Picker(dev.name, selection: Binding(
+                        get: { bluetoothGuard.setting(dev.address) },
+                        set: { bluetoothGuard.setMode(dev.address, $0) }
+                    )) {
+                        modeLabel("Use Default (\(bluetoothGuard.defaultMode.shortTitle))", bluetoothGuard.defaultMode)
+                            .tag(GuardMode?.none)
+                        ForEach(GuardMode.allCases, id: \.self) { mode in
+                            modeLabel(mode.title, mode).tag(GuardMode?.some(mode))
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } label: {
+                    modeLabel(guardLabel(dev), bluetoothGuard.mode(dev.address))
+                }
+            }
+        }
         Toggle("Launch at Login", isOn: Binding(
             get: { loginItem.isEnabled || loginItem.needsApproval },
             set: { loginItem.set($0) }
@@ -94,6 +150,9 @@ struct MenuContent: View {
             Text("Login item: \(error)")
         }
         if let notice = monitor.lastNotice {
+            Text(notice)
+        }
+        if let notice = bluetoothGuard.lastNotice {
             Text(notice)
         }
 
@@ -116,19 +175,42 @@ struct MenuContent: View {
             .keyboardShortcut("q")
     }
 
+    /// symbol: the SF Symbol for the menu title. A device under a Keep Off guard shows its guard icon.
     private func devicePicker(
-        _ title: String, devices: [AudioDevice], current: AudioDevice?,
+        _ title: String, symbol: String, devices: [AudioDevice], current: AudioDevice?,
         selection: AudioObjectID, select: @escaping @MainActor @Sendable (AudioObjectID) -> Void
     ) -> some View {
-        Menu("\(title): \(current?.name ?? "none")") {
+        Menu {
             Picker(title, selection: Binding(get: { selection }, set: select)) {
                 ForEach(devices) { dev in
-                    Text(dev.isBluetooth ? "\(dev.name) (Bluetooth)" : dev.name).tag(dev.id)
+                    modeLabel(dev.isBluetooth ? "\(dev.name) (Bluetooth)" : dev.name, bluetoothGuard.mode(for: dev))
+                        .tag(dev.id)
                 }
             }
             .pickerStyle(.inline)
             .labelsHidden()
+        } label: {
+            Label("\(title): \(current?.name ?? "none")", systemImage: symbol)
         }
+    }
+
+    @ViewBuilder
+    private func modeLabel(_ title: String, _ mode: GuardMode) -> some View {
+        if let icon = ModeIcon.image(mode) {
+            Label { Text(title) } icon: { Image(nsImage: icon) }
+        } else {
+            Text(title)
+        }
+    }
+
+    private func guardLabel(_ dev: BluetoothAudioDevice) -> String {
+        var tags: [String] = []
+        if dev.isConnected { tags.append("connected") }
+        if bluetoothGuard.setting(dev.address) == nil { tags.append("default") }
+        if let loop = bluetoothGuard.loops[dev.address] {
+            tags.append("reconnect loop, cutting every \(loop.intervalText)")
+        }
+        return tags.isEmpty ? dev.name : "\(dev.name) (\(tags.joined(separator: ", ")))"
     }
 
     private var statusLine: String {

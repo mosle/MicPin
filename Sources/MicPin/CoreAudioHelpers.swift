@@ -66,6 +66,7 @@ enum CA {
 struct AudioDevice: Identifiable, Hashable, Sendable {
     let id: AudioObjectID
     let name: String
+    let uid: String
     let transport: UInt32
     let inputChannels: Int
     let outputChannels: Int
@@ -94,6 +95,7 @@ struct AudioDevice: Identifiable, Hashable, Sendable {
         AudioDevice(
             id: id,
             name: CA.string(id, CA.address(kAudioObjectPropertyName)) ?? "Device \(id)",
+            uid: CA.string(id, CA.address(kAudioDevicePropertyDeviceUID)) ?? "",
             transport: CA.get(id, CA.address(kAudioDevicePropertyTransportType), default: UInt32(0)),
             inputChannels: CA.channelCount(id, scope: kAudioObjectPropertyScopeInput),
             outputChannels: CA.channelCount(id, scope: kAudioObjectPropertyScopeOutput),

@@ -5,6 +5,10 @@ struct PinEvent: Identifiable, Sendable {
         case hfp = "HFP"
         case hfpAtLaunch = "HFP-AT-LAUNCH"
         case inputRestored = "INPUT-RESTORED"
+        case outputRestored = "OUTPUT-RESTORED"
+        case bluetoothBlocked = "BT-BLOCKED"
+        case bluetoothLoop = "BT-LOOP"
+        case bluetoothLoopEnded = "BT-LOOP-END"
     }
 
     let id = UUID()

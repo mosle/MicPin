@@ -22,6 +22,8 @@
 	<string>14.2</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>MicPin disconnects headphones you chose to keep off this Mac, so they stay with your other device.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

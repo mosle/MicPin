@@ -10,6 +10,8 @@ let package = Package(
             path: "Sources/MicPin",
             linkerSettings: [
                 .linkedFramework("CoreAudio"),
+                .linkedFramework("IOBluetooth"),
+                .linkedFramework("CoreBluetooth"),
                 .linkedFramework("ServiceManagement"),
             ]
         )

@@ -181,7 +181,9 @@ struct MenuContent: View {
         selection: AudioObjectID, select: @escaping @MainActor @Sendable (AudioObjectID) -> Void
     ) -> some View {
         Menu {
-            Picker(title, selection: Binding(get: { selection }, set: select)) {
+            // Wrapped rather than passing `select` itself: Swift 6.1 crashes emitting the
+            // conversion thunk for the bare function value.
+            Picker(title, selection: Binding(get: { selection }, set: { select($0) })) {
                 ForEach(devices) { dev in
                     modeLabel(dev.isBluetooth ? "\(dev.name) (Bluetooth)" : dev.name, bluetoothGuard.mode(for: dev))
                         .tag(dev.id)
